@@ -126,10 +126,28 @@ class AdminRentalItemRetrieveUpdateAPIView(RetrieveUpdateAPIView):
 
 class AdminBookingListAPIView(ListAPIView):
     permission_classes = [permissions.IsAdminUser]
-    queryset = Booking.objects.select_related('renter', 'owner', 'item').order_by('-created_at')
+    queryset = Booking.objects.select_related(
+        'renter',
+        'renter__profile',
+        'owner',
+        'owner__profile',
+        'item',
+        'item__owner',
+        'item__owner__profile',
+        'item__category',
+    ).order_by('-created_at')
     serializer_class = AdminBookingSerializer
 
 class AdminBookingRetrieveUpdateAPIView(RetrieveUpdateAPIView):
     permission_classes = [permissions.IsAdminUser]
-    queryset = Booking.objects.select_related('renter', 'owner', 'item').all()
+    queryset = Booking.objects.select_related(
+        'renter',
+        'renter__profile',
+        'owner',
+        'owner__profile',
+        'item',
+        'item__owner',
+        'item__owner__profile',
+        'item__category',
+    ).all()
     serializer_class = AdminBookingSerializer

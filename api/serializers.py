@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from accounts.models import VerificationRequest
-from bookings.models import Booking
+from bookings.models import Booking, Notification
 from marketplace.models import Category, RentalItem
 from .validators import validate_uploaded_image
 
@@ -18,6 +18,32 @@ class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
         fields = ['id', 'name', 'slug', 'description', 'icon']
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    notification_type_display = serializers.CharField(
+        source='get_notification_type_display',
+        read_only=True,
+    )
+    booking_id = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Notification
+        fields = [
+            'id',
+            'notification_type',
+            'notification_type_display',
+            'message',
+            'booking_id',
+            'is_read',
+            'created_at',
+        ]
+
+
+class ListingOwnerSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'avatar', 'overall_rating']
 
 
 class SimpleUserSerializer(serializers.ModelSerializer):
@@ -41,7 +67,7 @@ class SimpleUserSerializer(serializers.ModelSerializer):
 
 class RentalItemSerializer(serializers.ModelSerializer):
     category = CategorySerializer(read_only=True)
-    owner = SimpleUserSerializer(read_only=True)
+    owner = ListingOwnerSerializer(read_only=True)
     images = serializers.SerializerMethodField()
     main_image = serializers.SerializerMethodField()
 
@@ -87,7 +113,7 @@ class RentalItemDetailSerializer(RentalItemSerializer):
     def get_booked_dates(self, obj):
         bookings = Booking.objects.filter(
             item=obj,
-            status__in=['pending', 'confirmed', 'active'],
+            status__in=['pending', 'confirmed', 'active', 'disputed'],
         ).order_by('start_date', 'end_date')
         return [
             {
@@ -296,7 +322,7 @@ class BookingCreateSerializer(serializers.Serializer):
             raise ValidationError({'item_id': 'This item is not currently available.'})
         if Booking.objects.filter(
             item=item,
-            status__in=['pending', 'confirmed', 'active'],
+            status__in=['pending', 'confirmed', 'active', 'disputed'],
             start_date__lte=end_date,
             end_date__gte=start_date,
         ).exists():

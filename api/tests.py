@@ -13,7 +13,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import UserProfile, VerificationRequest
-from bookings.models import Booking
+from bookings.models import Booking, Notification
 from marketplace.models import Category, RentalItem
 from api.validators import MAX_IMAGE_UPLOAD_SIZE
 
@@ -47,6 +47,26 @@ class RentalItemDetailApiTests(TestCase):
         self.assertEqual(response.status_code, 404)
 
 
+class LegacyMutationRouteTests(TestCase):
+    def test_legacy_html_booking_post_is_not_allowed(self):
+        response = self.client.post(
+            reverse(
+                'marketplace:listing_detail',
+                kwargs={'item_id': '00000000-0000-0000-0000-000000000000'},
+            ),
+            {'start_date': '2030-01-01', 'end_date': '2030-01-02'},
+        )
+
+        self.assertEqual(response.status_code, 405)
+
+    def test_legacy_html_listing_delete_route_is_removed(self):
+        response = self.client.post(
+            '/item/00000000-0000-0000-0000-000000000000/delete/'
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+
 class RentalItemListApiTests(TestCase):
     def test_unknown_sort_value_falls_back_to_default_order(self):
         response = self.client.get(
@@ -56,6 +76,37 @@ class RentalItemListApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn('results', response.json())
+
+    def test_page_size_is_capped_at_fifty(self):
+        owner = User.objects.create_user(
+            username='page-size-owner@example.com',
+            email='page-size-owner@example.com',
+            password='StrongPass123!',
+        )
+        category = Category.objects.create(
+            name='Page Size Category',
+            slug='page-size-category',
+            icon='box',
+        )
+        for index in range(55):
+            RentalItem.objects.create(
+                owner=owner,
+                category=category,
+                title=f'Listing {index}',
+                slug=f'page-size-listing-{index}',
+                description='A test listing.',
+                price_per_day='10.00',
+                location='Test address',
+                city='Test city',
+                state='Test province',
+                image1='listing.png',
+            )
+
+        response = self.client.get(reverse('api-items'), {'page_size': 100})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(len(response.json()['results']), 50)
+        self.assertEqual(response.json()['count'], 55)
 
 
 class RentalItemCreateApiTests(TestCase):
@@ -116,10 +167,21 @@ class RentalItemCreateApiTests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         listing = response.json()
         self.assertEqual(listing['title'], 'Cordless Drill')
-        self.assertEqual(listing['owner']['email'], user.email)
+        self.assertEqual(listing['owner']['username'], user.username)
+        self.assertNotIn('email', listing['owner'])
         self.assertEqual(listing['category']['slug'], 'power-tools')
         self.assertIsNotNone(listing['main_image'])
         self.assertTrue(listing['images'])
+
+        self.client.logout()
+        detail_response = self.client.get(
+            reverse('api-item-detail', kwargs={'pk': listing['id']})
+        )
+        self.assertEqual(detail_response.status_code, 200, detail_response.content)
+        self.assertNotIn('email', detail_response.json()['owner'])
+        listing_response = self.client.get(reverse('api-items'))
+        self.assertEqual(listing_response.status_code, 200, listing_response.content)
+        self.assertNotIn('email', listing_response.json()['results'][0]['owner'])
 
     def test_unverified_user_cannot_create_listing(self):
         category = Category.objects.create(
@@ -553,6 +615,20 @@ class IdentityVerificationApiTests(TestCase):
         self.assertEqual(response.json()['status_display'], 'Pending Admin Review')
         self.assertEqual(VerificationRequest.objects.filter(user=user, status='pending').count(), 1)
 
+    def test_current_user_includes_pending_identity_verification_status(self):
+        user = User.objects.create_user(
+            username='current-pending@example.com',
+            email='current-pending@example.com',
+            password='StrongPass123!',
+        )
+        VerificationRequest.objects.create(user=user)
+        self.client.force_login(user)
+
+        response = self.client.get(reverse('api-current-user'))
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['user']['identity_verification_status'], 'pending')
+
 
 class AuthenticationThrottleApiTests(TestCase):
     def setUp(self):
@@ -590,6 +666,13 @@ class AuthenticationThrottleApiTests(TestCase):
             reverse('api-verify-email'),
             {'email': 'unknown@example.com', 'otp_code': '000000'},
             '198.51.100.13',
+        )
+
+    def test_resend_verification_endpoint_is_rate_limited(self):
+        self.assert_endpoint_is_throttled(
+            reverse('api-resend-verification-code'),
+            {'email': 'unknown@example.com'},
+            '198.51.100.14',
         )
 
 
@@ -761,6 +844,9 @@ class BookingApiTests(TestCase):
         booking = Booking.objects.get()
         self.assertEqual(booking.total_price, 45)
         self.assertEqual(response.json()['total_price'], '45.00')
+        notification = Notification.objects.get(booking=booking)
+        self.assertEqual(notification.recipient, self.owner)
+        self.assertEqual(notification.notification_type, 'booking_requested')
 
         self.item.price_per_day = '99.00'
         self.item.save()
@@ -785,9 +871,9 @@ class BookingApiTests(TestCase):
             'Third-Party Courier (Lalamove/Grab)',
         )
 
-    def test_item_detail_includes_pending_confirmed_and_active_booked_dates(self):
+    def test_item_detail_includes_pending_confirmed_active_and_disputed_booked_dates(self):
         expected = []
-        for index, booking_status in enumerate(('pending', 'confirmed', 'active')):
+        for index, booking_status in enumerate(('pending', 'confirmed', 'active', 'disputed')):
             start_date = self.start_date + timedelta(days=index * 3)
             end_date = start_date + timedelta(days=1)
             Booking.objects.create(
@@ -844,6 +930,28 @@ class BookingApiTests(TestCase):
             end_date=self.end_date,
             total_price='45.00',
             status='pending',
+        )
+        self.client.force_login(self.renter)
+
+        response = self.post_booking(
+            item_id=str(self.item.pk),
+            start_date=(self.start_date + timedelta(days=1)).isoformat(),
+            end_date=(self.end_date + timedelta(days=1)).isoformat(),
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('already booked', str(response.json()).lower())
+        self.assertEqual(Booking.objects.count(), 1)
+
+    def test_overlapping_disputed_booking_is_rejected(self):
+        Booking.objects.create(
+            renter=self.other_renter,
+            item=self.item,
+            owner=self.owner,
+            start_date=self.start_date,
+            end_date=self.end_date,
+            total_price='45.00',
+            status='disputed',
         )
         self.client.force_login(self.renter)
 
@@ -934,6 +1042,9 @@ class BookingApiTests(TestCase):
         booking.refresh_from_db()
         self.assertEqual(booking.status, 'confirmed')
         self.assertIsNotNone(booking.confirmed_at)
+        notification = Notification.objects.get(booking=booking)
+        self.assertEqual(notification.recipient, self.renter)
+        self.assertEqual(notification.notification_type, 'booking_approved')
 
     def test_owner_can_reject_pending_booking(self):
         booking = self.create_pending_booking()
@@ -944,6 +1055,9 @@ class BookingApiTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         booking.refresh_from_db()
         self.assertEqual(booking.status, 'rejected')
+        notification = Notification.objects.get(booking=booking)
+        self.assertEqual(notification.recipient, self.renter)
+        self.assertEqual(notification.notification_type, 'booking_rejected')
 
     def test_renter_cannot_update_booking_status(self):
         booking = self.create_pending_booking()
@@ -979,6 +1093,9 @@ class BookingApiTests(TestCase):
         self.assertEqual(response.json()['status'], 'active')
         booking.refresh_from_db()
         self.assertEqual(booking.status, 'active')
+        notification = Notification.objects.get(booking=booking)
+        self.assertEqual(notification.recipient, self.owner)
+        self.assertEqual(notification.notification_type, 'item_received')
 
     def test_renter_can_report_not_delivered(self):
         booking = self.create_pending_booking()
@@ -992,6 +1109,9 @@ class BookingApiTests(TestCase):
         self.assertEqual(response.json()['status'], 'disputed')
         booking.refresh_from_db()
         self.assertEqual(booking.status, 'disputed')
+        notification = Notification.objects.get(booking=booking)
+        self.assertEqual(notification.recipient, self.owner)
+        self.assertEqual(notification.notification_type, 'booking_disputed')
 
     def test_owner_can_mark_active_booking_returned(self):
         booking = self.create_pending_booking()
@@ -1017,3 +1137,75 @@ class BookingApiTests(TestCase):
         self.assertEqual(response.status_code, 403)
         booking.refresh_from_db()
         self.assertEqual(booking.status, 'active')
+
+
+class NotificationApiTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='notification-owner@example.com',
+            email='notification-owner@example.com',
+            password='StrongPass123!',
+        )
+        self.renter = User.objects.create_user(
+            username='notification-renter@example.com',
+            email='notification-renter@example.com',
+            password='StrongPass123!',
+        )
+        self.item = RentalItem.objects.create(
+            owner=self.owner,
+            title='Notification Camera',
+            slug='notification-camera',
+            description='Camera for rent',
+            price_per_day='15.00',
+            location='Main Street',
+            city='Metro City',
+            state='Metro State',
+            image1=SimpleUploadedFile('camera.png', b'image-data', content_type='image/png'),
+        )
+        self.booking = Booking.objects.create(
+            renter=self.renter,
+            item=self.item,
+            owner=self.owner,
+            start_date=timezone.localdate() + timedelta(days=1),
+            end_date=timezone.localdate() + timedelta(days=2),
+            total_price='30.00',
+        )
+
+    def create_notification(self, recipient, is_read=False):
+        return Notification.objects.create(
+            recipient=recipient,
+            booking=self.booking,
+            notification_type='booking_requested',
+            message='A rental request was submitted.',
+            is_read=is_read,
+        )
+
+    def test_notifications_endpoint_requires_authentication(self):
+        response = self.client.get(reverse('api-notifications'))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_user_only_receives_their_own_notifications(self):
+        own_notification = self.create_notification(self.renter)
+        self.create_notification(self.owner)
+        self.client.force_login(self.renter)
+
+        response = self.client.get(reverse('api-notifications'))
+
+        self.assertEqual(response.status_code, 200, response.content)
+        results = response.json()['results']
+        self.assertEqual([notification['id'] for notification in results], [own_notification.id])
+
+    def test_mark_read_only_updates_authenticated_users_notifications(self):
+        own_notification = self.create_notification(self.renter)
+        other_notification = self.create_notification(self.owner)
+        self.client.force_login(self.renter)
+
+        response = self.client.post(reverse('api-notifications-mark-read'))
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['marked_read'], 1)
+        own_notification.refresh_from_db()
+        other_notification.refresh_from_db()
+        self.assertTrue(own_notification.is_read)
+        self.assertFalse(other_notification.is_read)

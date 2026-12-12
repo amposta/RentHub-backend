@@ -1,12 +1,11 @@
 from django.shortcuts import render, get_object_or_404, redirect
-from django.views.generic import ListView, CreateView, UpdateView, DeleteView
+from django.views.generic import ListView, CreateView, UpdateView
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.contrib import messages
 from django.urls import reverse_lazy, reverse
 from django.db.models import Q, Avg
-from django.utils.dateparse import parse_date
 from django.http import JsonResponse
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from django.contrib.auth.decorators import login_required
 from .models import Category, RentalItem, Wishlist
 from bookings.models import Booking
@@ -147,45 +146,12 @@ def explore(request):
     return render(request, 'marketplace/explore.html', context)
 
 
+@require_GET
 def listing_detail(request, item_id):
     """Detailed view of a single rental item"""
     
     item = get_object_or_404(RentalItem, id=item_id)
     errors = []
-    
-    if request.method == 'POST':
-        if not request.user.is_authenticated:
-            return redirect('accounts:login')
-
-        if not request.user.can_rent:
-            messages.error(request, 'You must complete identity verification before renting an item.')
-            return redirect('accounts:verification')
-
-        start_date = request.POST.get('start_date')
-        end_date = request.POST.get('end_date')
-        special_requests = request.POST.get('special_requests', '').strip()
-
-        if not start_date or not end_date:
-            errors.append('Please select both pickup and dropoff dates.')
-        else:
-            start_date_obj = parse_date(start_date)
-            end_date_obj = parse_date(end_date)
-            if not start_date_obj or not end_date_obj:
-                errors.append('One or more dates are invalid.')
-            elif start_date_obj > end_date_obj:
-                errors.append('Dropoff date must be after pickup date.')
-
-        if not errors:
-            Booking.objects.create(
-                renter=request.user,
-                item=item,
-                owner=item.owner,
-                start_date=start_date_obj,
-                end_date=end_date_obj,
-                special_requests=special_requests,
-            )
-            messages.success(request, 'Booking requested successfully. Check your Dropoff page for details.')
-            return redirect('marketplace:dropoff')
     
     # Get owner info
     owner = item.owner
@@ -293,21 +259,6 @@ class RentalItemUpdateView(LoginRequiredMixin, UserPassesTestMixin, UpdateView):
         context = super().get_context_data(**kwargs)
         context['page_title'] = 'Edit Item'
         return context
-
-
-class RentalItemDeleteView(LoginRequiredMixin, UserPassesTestMixin, DeleteView):
-    """Delete a rental item (owner only)"""
-    model = RentalItem
-    template_name = 'marketplace/item_confirm_delete.html'
-    success_url = reverse_lazy('marketplace:my_listings')
-    
-    def test_func(self):
-        item = self.get_object()
-        return item.owner == self.request.user
-    
-    def delete(self, request, *args, **kwargs):
-        messages.success(request, 'Item deleted successfully!')
-        return super().delete(request, *args, **kwargs)
 
 
 @login_required

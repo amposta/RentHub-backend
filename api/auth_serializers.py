@@ -10,6 +10,7 @@ User = get_user_model()
 class UserDetailSerializer(serializers.ModelSerializer):
     can_rent = serializers.ReadOnlyField()
     can_list_items = serializers.ReadOnlyField()
+    identity_verification_status = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -22,6 +23,7 @@ class UserDetailSerializer(serializers.ModelSerializer):
             'avatar',
             'is_verified',
             'is_identity_verified',
+            'identity_verification_status',
             'is_payout_connected',
             'stripe_account_id',
             'can_rent',
@@ -30,6 +32,16 @@ class UserDetailSerializer(serializers.ModelSerializer):
             'is_superuser',
             'overall_rating',
         ]
+
+    def get_identity_verification_status(self, obj):
+        if obj.is_identity_verified:
+            return 'approved'
+        return (
+            obj.verification_requests.order_by('-submitted_at')
+            .values_list('status', flat=True)
+            .first()
+            or 'not_submitted'
+        )
 
 
 class SignupSerializer(serializers.ModelSerializer):

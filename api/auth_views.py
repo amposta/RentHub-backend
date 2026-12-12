@@ -13,7 +13,12 @@ from .auth_serializers import (
     LoginSerializer,
     UserDetailSerializer,
 )
-from .throttles import LoginRateThrottle, SignupRateThrottle, VerifyEmailCodeRateThrottle
+from .throttles import (
+    LoginRateThrottle,
+    ResendVerificationCodeRateThrottle,
+    SignupRateThrottle,
+    VerifyEmailCodeRateThrottle,
+)
 from accounts.models import EmailVerificationToken, UserProfile, VerificationRequest
 from accounts.views import send_verification_email
 
@@ -150,6 +155,7 @@ class VerifyEmailAPIView(APIView):
 @method_decorator(csrf_exempt, name='dispatch')
 class ResendVerificationCodeAPIView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ResendVerificationCodeRateThrottle]
 
     def post(self, request, *args, **kwargs):
         email = request.data.get('email', '').strip()

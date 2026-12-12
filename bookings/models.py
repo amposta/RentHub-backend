@@ -73,6 +73,40 @@ class Booking(models.Model):
         super().save(*args, **kwargs)
 
 
+class Notification(models.Model):
+    NOTIFICATION_TYPE_CHOICES = [
+        ('booking_requested', 'Booking Requested'),
+        ('booking_approved', 'Booking Approved'),
+        ('booking_rejected', 'Booking Rejected'),
+        ('item_received', 'Item Received'),
+        ('booking_disputed', 'Booking Disputed'),
+    ]
+
+    recipient = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='notifications',
+    )
+    booking = models.ForeignKey(
+        Booking,
+        on_delete=models.CASCADE,
+        related_name='notifications',
+    )
+    notification_type = models.CharField(max_length=32, choices=NOTIFICATION_TYPE_CHOICES)
+    message = models.CharField(max_length=255)
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['recipient', 'is_read', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"{self.get_notification_type_display()} for {self.recipient}"
+
+
 class Payment(models.Model):
     """Payment tracking for bookings"""
     PAYMENT_STATUS_CHOICES = [

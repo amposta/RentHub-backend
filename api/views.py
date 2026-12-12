@@ -9,13 +9,14 @@ from rest_framework.generics import CreateAPIView, ListAPIView, RetrieveAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from bookings.models import Booking
+from bookings.models import Booking, Notification
 from marketplace.models import Category, RentalItem
 from .serializers import (
     AdminBookingSerializer,
     BookingCreateSerializer,
     BookingStatusUpdateSerializer,
     CategorySerializer,
+    NotificationSerializer,
     RentalItemDetailSerializer,
     RentalItemCreateSerializer,
     RentalItemSerializer,
@@ -177,7 +178,7 @@ class BookingCreateAPIView(CreateAPIView):
             item = RentalItem.objects.select_for_update().select_related('owner').get(pk=item.pk)
             has_conflict = Booking.objects.filter(
                 item=item,
-                status__in=['pending', 'confirmed', 'active'],
+                status__in=['pending', 'confirmed', 'active', 'disputed'],
                 start_date__lte=serializer.validated_data['end_date'],
                 end_date__gte=serializer.validated_data['start_date'],
             ).exists()
@@ -188,7 +189,16 @@ class BookingCreateAPIView(CreateAPIView):
             if not item.is_available:
                 raise ValidationError({'item_id': 'This item is not currently available.'})
             serializer.validated_data['item'] = item
-            serializer.save()
+            booking = serializer.save()
+            Notification.objects.create(
+                recipient=booking.owner,
+                booking=booking,
+                notification_type='booking_requested',
+                message=(
+                    f'{booking.renter.get_full_name() or booking.renter.username} '
+                    f'requested to rent {booking.item.title}.'
+                ),
+            )
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -208,9 +218,39 @@ class MyRentalsAPIView(ListAPIView):
     def get_queryset(self):
         return (
             Booking.objects.filter(Q(renter=self.request.user) | Q(owner=self.request.user))
-            .select_related('renter', 'owner', 'item', 'item__category')
+            .select_related(
+                'renter',
+                'renter__profile',
+                'owner',
+                'owner__profile',
+                'item',
+                'item__owner',
+                'item__owner__profile',
+                'item__category',
+            )
             .order_by('-created_at')
         )
+
+
+class NotificationListAPIView(ListAPIView):
+    serializer_class = NotificationSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return Notification.objects.filter(
+            recipient=self.request.user,
+        ).select_related('booking').order_by('-created_at')
+
+
+class NotificationMarkReadAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        marked_read = Notification.objects.filter(
+            recipient=request.user,
+            is_read=False,
+        ).update(is_read=True)
+        return Response({'marked_read': marked_read}, status=status.HTTP_200_OK)
 
 
 class BookingStatusAPIView(APIView):
@@ -252,6 +292,37 @@ class BookingStatusAPIView(APIView):
             elif next_status == 'completed':
                 booking.completed_at = timezone.now()
             booking.save(update_fields=['status', 'confirmed_at', 'completed_at', 'updated_at'])
+
+            notification_details = {
+                'confirmed': (
+                    booking.renter,
+                    'booking_approved',
+                    f'Your rental request for {booking.item.title} was approved.',
+                ),
+                'rejected': (
+                    booking.renter,
+                    'booking_rejected',
+                    f'Your rental request for {booking.item.title} was rejected.',
+                ),
+                'active': (
+                    booking.owner,
+                    'item_received',
+                    f'The renter confirmed receipt of {booking.item.title}.',
+                ),
+                'disputed': (
+                    booking.owner,
+                    'booking_disputed',
+                    f'The renter reported a non-delivery issue for {booking.item.title}.',
+                ),
+            }
+            if next_status in notification_details:
+                recipient, notification_type, message = notification_details[next_status]
+                Notification.objects.create(
+                    recipient=recipient,
+                    booking=booking,
+                    notification_type=notification_type,
+                    message=message,
+                )
 
         response_serializer = AdminBookingSerializer(
             booking,

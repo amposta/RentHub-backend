@@ -5,6 +5,8 @@ from .views import (
     BookingStatusAPIView,
     MyListingsAPIView,
     MyRentalsAPIView,
+    NotificationListAPIView,
+    NotificationMarkReadAPIView,
     RentalItemCreateAPIView,
     RentalItemDeleteAPIView,
     RentalItemDetailAPIView,
@@ -56,6 +58,8 @@ urlpatterns = [
     path('bookings/create/', BookingCreateAPIView.as_view(), name='api-booking-create'),
     path('bookings/my-rentals/', MyRentalsAPIView.as_view(), name='api-my-rentals'),
     path('bookings/<int:pk>/status/', BookingStatusAPIView.as_view(), name='api-booking-status'),
+    path('notifications/', NotificationListAPIView.as_view(), name='api-notifications'),
+    path('notifications/mark-read/', NotificationMarkReadAPIView.as_view(), name='api-notifications-mark-read'),
     path(
         'identity-documents/verification-requests/<int:pk>/',
         IdentityDocumentAPIView.as_view(),

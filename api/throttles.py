@@ -19,3 +19,7 @@ class SignupRateThrottle(IPRateThrottle):
 
 class VerifyEmailCodeRateThrottle(IPRateThrottle):
     scope = 'verify_email_code'
+
+
+class ResendVerificationCodeRateThrottle(IPRateThrottle):
+    scope = 'resend_verification_code'

@@ -243,7 +243,7 @@ CRISPY_TEMPLATE_PACK = "bootstrap5"
 # REST Framework Configuration
 REST_FRAMEWORK = {
     'DEFAULT_FILTER_BACKENDS': ['django_filters.rest_framework.DjangoFilterBackend'],
-    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'DEFAULT_PAGINATION_CLASS': 'api.pagination.CappedPageNumberPagination',
     'DEFAULT_THROTTLE_CLASSES': [
         'rest_framework.throttling.ScopedRateThrottle',
     ],
@@ -251,9 +251,9 @@ REST_FRAMEWORK = {
         'login': '5/minute',
         'signup': '5/hour',
         'verify_email_code': '5/hour',
+        'resend_verification_code': '5/hour',
     },
     'PAGE_SIZE': 20,
-    'PAGE_SIZE_QUERY_PARAM': 'page_size',
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework.authentication.SessionAuthentication',
     ],

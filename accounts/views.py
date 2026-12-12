@@ -1,5 +1,4 @@
-import random
-import string
+import secrets
 
 from django.conf import settings
 from django.core.mail import send_mail
@@ -29,7 +28,7 @@ def build_email_verification_link(request, token):
 
 
 def generate_otp_code():
-    return ''.join(random.choice(string.digits) for _ in range(6))
+    return ''.join(str(secrets.randbelow(10)) for _ in range(6))
 
 
 def send_verification_email(request, user):

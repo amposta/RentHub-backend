@@ -2,7 +2,6 @@ from django.core import mail
 from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
-from django.utils.http import urlencode
 from django.contrib.auth.tokens import default_token_generator
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -133,7 +132,7 @@ class EmailOtpVerificationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
 
-    def test_signup_sends_otp_and_creates_unverified_user(self):
+    def test_legacy_signup_post_is_disabled(self):
         response = self.client.post(
             reverse('accounts:signup'),
             {
@@ -147,14 +146,10 @@ class EmailOtpVerificationTests(TestCase):
             follow=False,
         )
 
-        self.assertEqual(response.status_code, 302)
-        user = CustomUser.objects.get(email='ada@example.com')
-        self.assertTrue(user.is_active)
-        self.assertFalse(user.is_email_verified)
-        self.assertTrue(EmailVerificationToken.objects.filter(user=user).exists())
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(response.status_code, 405)
+        self.assertFalse(CustomUser.objects.filter(email='ada@example.com').exists())
 
-    def test_verifying_with_correct_otp_activates_user(self):
+    def test_api_verifying_with_correct_otp_activates_user(self):
         user = CustomUser.objects.create_user(
             username='tester@example.com',
             email='tester@example.com',
@@ -167,12 +162,12 @@ class EmailOtpVerificationTests(TestCase):
         token = EmailVerificationToken.objects.create(user=user, otp_code='123456')
 
         response = self.client.post(
-            reverse('accounts:verify_email_code'),
+            reverse('api-verify-email'),
             {'email': user.email, 'otp_code': '123456'},
-            follow=False,
+            content_type='application/json',
         )
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         user.refresh_from_db()
         self.assertTrue(user.is_active)
         self.assertTrue(user.is_email_verified)
@@ -180,7 +175,7 @@ class EmailOtpVerificationTests(TestCase):
         self.assertTrue(token.used)
 
     @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
-    def test_resend_verification_code_sends_new_otp(self):
+    def test_api_resend_verification_code_sends_new_otp(self):
         user = CustomUser.objects.create_user(
             username='resend@example.com',
             email='resend@example.com',
@@ -194,25 +189,26 @@ class EmailOtpVerificationTests(TestCase):
         mail.outbox = []
 
         response = self.client.post(
-            reverse('accounts:resend_verification_code'),
+            reverse('api-resend-verification-code'),
             {'email': user.email},
-            follow=False,
-        )
-
-        self.assertEqual(response.status_code, 302)
-        expected_url = f"{reverse('accounts:verify_email_code')}?{urlencode({'email': user.email})}"
-        self.assertEqual(response.url, expected_url)
-        self.assertEqual(EmailVerificationToken.objects.filter(user=user).count(), 2)
-        self.assertEqual(len(mail.outbox), 1)
-
-    def test_verification_page_prefills_email_from_query_parameter(self):
-        response = self.client.get(
-            reverse('accounts:verify_email_code'),
-            {'email': 'prefill+verification@example.com'},
+            content_type='application/json',
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'value="prefill+verification@example.com"')
+        self.assertEqual(EmailVerificationToken.objects.filter(user=user).count(), 2)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_legacy_verification_routes_are_removed(self):
+        legacy_paths = [
+            '/accounts/verify-email/',
+            '/accounts/verify-email/resend/',
+            '/accounts/verify-email/00000000-0000-0000-0000-000000000000/',
+            '/accounts/verification/',
+        ]
+        for path in legacy_paths:
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 404)
+                self.assertEqual(self.client.post(path).status_code, 404)
 
     @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
     def test_password_reset_sends_mail_to_known_active_user(self):
@@ -292,7 +288,7 @@ class EmailOtpVerificationTests(TestCase):
         user.refresh_from_db()
         self.assertTrue(user.check_password('NewStrongPass123!'))
 
-    def test_login_redirects_customer_to_home(self):
+    def test_legacy_login_post_is_disabled(self):
         user = CustomUser.objects.create_user(
             username='customer@example.com',
             email='customer@example.com',
@@ -310,8 +306,8 @@ class EmailOtpVerificationTests(TestCase):
             follow=False,
         )
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, '/')
+        self.assertEqual(response.status_code, 405)
+        self.assertFalse(response.wsgi_request.user.is_authenticated)
 
     def test_create_superuser_sets_admin_role_and_flags(self):
         call_command(

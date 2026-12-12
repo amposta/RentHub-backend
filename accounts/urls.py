@@ -1,12 +1,13 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
+from django.views.decorators.http import require_GET
 from . import views
 
 app_name = 'accounts'
 
 urlpatterns = [
-    path('signup/', views.SignUpView.as_view(), name='signup'),
-    path('login/', views.login_view, name='login'),
+    path('signup/', require_GET(views.SignUpView.as_view()), name='signup'),
+    path('login/', require_GET(views.login_view), name='login'),
     path('password-reset/', auth_views.PasswordResetView.as_view(
         template_name='accounts/password_reset_form.html',
         email_template_name='accounts/password_reset_email.txt',
@@ -30,9 +31,5 @@ urlpatterns = [
     path('profile/<str:username>/', views.public_profile_view, name='public_profile'),
     
     path('dashboard/', views.dashboard_view, name='dashboard'),
-    path('verify-email/', views.verify_email_code, name='verify_email_code'),
-    path('verify-email/resend/', views.resend_verification_code, name='resend_verification_code'),
-    path('verify-email/<uuid:token>/', views.verify_email, name='verify_email'),
-    path('verification/', views.verification_upload_view, name='verification'),
     path('owner/onboarding/', views.owner_onboarding_view, name='owner_onboarding'),
 ]

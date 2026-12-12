@@ -22,5 +22,4 @@ urlpatterns = [
     path('listings/', views.RentalItemListView.as_view(), name='my_listings'),
     path('item/create/', views.RentalItemCreateView.as_view(), name='item_create'),
     path('item/<uuid:pk>/edit/', views.RentalItemUpdateView.as_view(), name='item_edit'),
-    path('item/<uuid:pk>/delete/', views.RentalItemDeleteView.as_view(), name='item_delete'),
 ]
