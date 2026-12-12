@@ -1,6 +1,7 @@
 import json
 from datetime import timedelta
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.files.storage import FileSystemStorage
 from django.test import Client, TestCase, override_settings
@@ -14,6 +15,7 @@ from rest_framework.test import APIClient
 from accounts.models import UserProfile, VerificationRequest
 from bookings.models import Booking
 from marketplace.models import Category, RentalItem
+from api.validators import MAX_IMAGE_UPLOAD_SIZE
 
 
 User = get_user_model()
@@ -65,6 +67,12 @@ class RentalItemCreateApiTests(TestCase):
             image_buffer.getvalue(),
             content_type='image/png',
         )
+
+    def make_oversized_image(self, name):
+        image = self.make_image(name)
+        content = image.read()
+        content += b' ' * (MAX_IMAGE_UPLOAD_SIZE + 1 - len(content))
+        return SimpleUploadedFile(name, content, content_type='image/png')
 
     def setUp(self):
         self.media_directory = TemporaryDirectory()
@@ -142,6 +150,72 @@ class RentalItemCreateApiTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 403, response.content)
+
+    def test_listing_rejects_corrupted_image(self):
+        category = Category.objects.create(
+            name='Invalid Image Tools',
+            slug='invalid-image-tools',
+            is_active=True,
+        )
+        user = User.objects.create_user(
+            username='invalid-image-host@example.com',
+            email='invalid-image-host@example.com',
+            password='StrongPass123!',
+            is_identity_verified=True,
+        )
+        self.client.force_login(user)
+
+        response = self.client.post(
+            reverse('api-item-create'),
+            {
+                'title': 'Broken Image Listing',
+                'description': 'The image is not valid.',
+                'category': category.pk,
+                'price_per_day': '12.50',
+                'location': 'Central Station',
+                'city': 'Metro City',
+                'state': 'Metro State',
+                'image1': SimpleUploadedFile(
+                    'broken.png',
+                    b'not an image',
+                    content_type='image/png',
+                ),
+            },
+        )
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('image1', response.json())
+
+    def test_listing_rejects_image_larger_than_five_megabytes(self):
+        category = Category.objects.create(
+            name='Large Image Tools',
+            slug='large-image-tools',
+            is_active=True,
+        )
+        user = User.objects.create_user(
+            username='large-image-host@example.com',
+            email='large-image-host@example.com',
+            password='StrongPass123!',
+            is_identity_verified=True,
+        )
+        self.client.force_login(user)
+
+        response = self.client.post(
+            reverse('api-item-create'),
+            {
+                'title': 'Oversized Image Listing',
+                'description': 'The image is too large.',
+                'category': category.pk,
+                'price_per_day': '12.50',
+                'location': 'Central Station',
+                'city': 'Metro City',
+                'state': 'Metro State',
+                'image1': self.make_oversized_image('large.png'),
+            },
+        )
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('5 MB', str(response.json()))
 
 
 class RentalItemManagementApiTests(TestCase):
@@ -269,10 +343,10 @@ class RentalItemManagementApiTests(TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertFalse(RentalItem.objects.filter(pk=self.item.pk).exists())
 
-    def test_owner_cannot_delete_listing_with_active_or_confirmed_bookings(self):
+    def test_owner_cannot_delete_listing_with_active_confirmed_or_disputed_bookings(self):
         self.client.force_login(self.owner)
 
-        for booking_status in ('active', 'confirmed'):
+        for booking_status in ('active', 'confirmed', 'disputed'):
             with self.subTest(status=booking_status):
                 Booking.objects.create(
                     renter=self.renter,
@@ -382,6 +456,12 @@ class IdentityVerificationApiTests(TestCase):
             content_type='image/png',
         )
 
+    def make_oversized_image(self):
+        image = self.make_image()
+        content = image.read()
+        content += b' ' * (MAX_IMAGE_UPLOAD_SIZE + 1 - len(content))
+        return SimpleUploadedFile('large-identity.png', content, content_type='image/png')
+
     def test_authenticated_user_can_submit_identity_document_for_review(self):
         user = User.objects.create_user(
             username='identity@example.com',
@@ -411,6 +491,47 @@ class IdentityVerificationApiTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(VerificationRequest.objects.count(), 0)
 
+    def test_identity_submission_rejects_corrupted_document(self):
+        user = User.objects.create_user(
+            username='corrupted-identity@example.com',
+            email='corrupted-identity@example.com',
+            password='StrongPass123!',
+        )
+        self.client.force_login(user)
+
+        response = self.client.post(
+            reverse('api-verify-identity'),
+            {
+                'id_type': 'passport',
+                'document': SimpleUploadedFile(
+                    'broken.png',
+                    b'not an image',
+                    content_type='image/png',
+                ),
+            },
+        )
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('document', response.json())
+        self.assertEqual(VerificationRequest.objects.filter(user=user).count(), 0)
+
+    def test_identity_submission_rejects_document_larger_than_five_megabytes(self):
+        user = User.objects.create_user(
+            username='large-identity@example.com',
+            email='large-identity@example.com',
+            password='StrongPass123!',
+        )
+        self.client.force_login(user)
+
+        response = self.client.post(
+            reverse('api-verify-identity'),
+            {'id_type': 'passport', 'document': self.make_oversized_image()},
+        )
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('5 MB', str(response.json()))
+        self.assertEqual(VerificationRequest.objects.filter(user=user).count(), 0)
+
     def test_user_with_pending_request_receives_pending_status_again(self):
         user = User.objects.create_user(
             username='pending-identity@example.com',
@@ -431,6 +552,45 @@ class IdentityVerificationApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status_display'], 'Pending Admin Review')
         self.assertEqual(VerificationRequest.objects.filter(user=user, status='pending').count(), 1)
+
+
+class AuthenticationThrottleApiTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+
+    def tearDown(self):
+        cache.clear()
+
+    def assert_endpoint_is_throttled(self, url, data, remote_addr):
+        self.client.defaults['REMOTE_ADDR'] = remote_addr
+        for _ in range(5):
+            response = self.client.post(url, data)
+            self.assertNotEqual(response.status_code, 429, response.content)
+
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 429, response.content)
+
+    def test_login_endpoint_is_rate_limited(self):
+        self.assert_endpoint_is_throttled(
+            reverse('api-login'),
+            {'email': 'unknown@example.com', 'password': 'wrong-password'},
+            '198.51.100.11',
+        )
+
+    def test_signup_endpoint_is_rate_limited(self):
+        self.assert_endpoint_is_throttled(
+            reverse('api-signup'),
+            {},
+            '198.51.100.12',
+        )
+
+    def test_email_verification_code_endpoint_is_rate_limited(self):
+        self.assert_endpoint_is_throttled(
+            reverse('api-verify-email'),
+            {'email': 'unknown@example.com', 'otp_code': '000000'},
+            '198.51.100.13',
+        )
 
 
 class IdentityDocumentAccessApiTests(TestCase):
@@ -614,10 +774,52 @@ class BookingApiTests(TestCase):
             slug=self.item.slug,
             start_date=self.start_date.isoformat(),
             end_date=self.end_date.isoformat(),
+            handover_method='third_party_courier',
         )
 
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(Booking.objects.get().item, self.item)
+        self.assertEqual(Booking.objects.get().handover_method, 'third_party_courier')
+        self.assertEqual(
+            response.json()['handover_method_display'],
+            'Third-Party Courier (Lalamove/Grab)',
+        )
+
+    def test_item_detail_includes_pending_confirmed_and_active_booked_dates(self):
+        expected = []
+        for index, booking_status in enumerate(('pending', 'confirmed', 'active')):
+            start_date = self.start_date + timedelta(days=index * 3)
+            end_date = start_date + timedelta(days=1)
+            Booking.objects.create(
+                renter=self.renter,
+                item=self.item,
+                owner=self.owner,
+                start_date=start_date,
+                end_date=end_date,
+                total_price='30.00',
+                status=booking_status,
+            )
+            expected.append({
+                'start_date': start_date.isoformat(),
+                'end_date': end_date.isoformat(),
+            })
+
+        Booking.objects.create(
+            renter=self.renter,
+            item=self.item,
+            owner=self.owner,
+            start_date=self.start_date + timedelta(days=12),
+            end_date=self.start_date + timedelta(days=13),
+            total_price='30.00',
+            status='completed',
+        )
+
+        response = self.client.get(
+            reverse('api-item-detail', kwargs={'pk': self.item.pk})
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['booked_dates'], expected)
 
     def test_past_start_date_is_rejected(self):
         self.client.force_login(self.renter)
@@ -753,7 +955,7 @@ class BookingApiTests(TestCase):
         booking.refresh_from_db()
         self.assertEqual(booking.status, 'pending')
 
-    def test_non_pending_booking_status_cannot_be_updated(self):
+    def test_owner_cannot_reject_a_confirmed_booking(self):
         booking = self.create_pending_booking()
         booking.status = 'confirmed'
         booking.save(update_fields=['status'])
@@ -761,12 +963,40 @@ class BookingApiTests(TestCase):
 
         response = self.patch_booking_status(booking, 'rejected')
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 403)
         booking.refresh_from_db()
         self.assertEqual(booking.status, 'confirmed')
 
-    def test_owner_can_mark_pending_booking_completed(self):
+    def test_renter_can_confirm_item_received(self):
         booking = self.create_pending_booking()
+        booking.status = 'confirmed'
+        booking.save(update_fields=['status'])
+        self.client.force_login(self.renter)
+
+        response = self.patch_booking_status(booking, 'active')
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['status'], 'active')
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, 'active')
+
+    def test_renter_can_report_not_delivered(self):
+        booking = self.create_pending_booking()
+        booking.status = 'confirmed'
+        booking.save(update_fields=['status'])
+        self.client.force_login(self.renter)
+
+        response = self.patch_booking_status(booking, 'disputed')
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['status'], 'disputed')
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, 'disputed')
+
+    def test_owner_can_mark_active_booking_returned(self):
+        booking = self.create_pending_booking()
+        booking.status = 'active'
+        booking.save(update_fields=['status'])
         self.client.force_login(self.owner)
 
         response = self.patch_booking_status(booking, 'completed')
@@ -775,3 +1005,15 @@ class BookingApiTests(TestCase):
         booking.refresh_from_db()
         self.assertEqual(booking.status, 'completed')
         self.assertIsNotNone(booking.completed_at)
+
+    def test_renter_cannot_mark_active_booking_returned(self):
+        booking = self.create_pending_booking()
+        booking.status = 'active'
+        booking.save(update_fields=['status'])
+        self.client.force_login(self.renter)
+
+        response = self.patch_booking_status(booking, 'completed')
+
+        self.assertEqual(response.status_code, 403)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, 'active')

@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError
 from accounts.models import VerificationRequest
 from bookings.models import Booking
 from marketplace.models import Category, RentalItem
+from .validators import validate_uploaded_image
 
 User = get_user_model()
 
@@ -77,8 +78,29 @@ class RentalItemSerializer(serializers.ModelSerializer):
         return image.url if image else None
 
 
+class RentalItemDetailSerializer(RentalItemSerializer):
+    booked_dates = serializers.SerializerMethodField()
+
+    class Meta(RentalItemSerializer.Meta):
+        fields = RentalItemSerializer.Meta.fields + ['booked_dates']
+
+    def get_booked_dates(self, obj):
+        bookings = Booking.objects.filter(
+            item=obj,
+            status__in=['pending', 'confirmed', 'active'],
+        ).order_by('start_date', 'end_date')
+        return [
+            {
+                'start_date': start_date.isoformat(),
+                'end_date': end_date.isoformat(),
+            }
+            for start_date, end_date in bookings.values_list('start_date', 'end_date')
+        ]
+
+
 class RentalItemCreateSerializer(serializers.ModelSerializer):
     category = serializers.PrimaryKeyRelatedField(queryset=Category.objects.filter(is_active=True))
+    image1 = serializers.ImageField(validators=[validate_uploaded_image])
 
     class Meta:
         model = RentalItem
@@ -207,6 +229,10 @@ class AdminBookingSerializer(serializers.ModelSerializer):
     renter = SimpleUserSerializer(read_only=True)
     owner = SimpleUserSerializer(read_only=True)
     item = AdminRentalItemSerializer(read_only=True)
+    handover_method_display = serializers.CharField(
+        source='get_handover_method_display',
+        read_only=True,
+    )
 
     class Meta:
         model = Booking
@@ -219,6 +245,8 @@ class AdminBookingSerializer(serializers.ModelSerializer):
             'end_date',
             'total_price',
             'status',
+            'handover_method',
+            'handover_method_display',
             'created_at',
             'updated_at',
             'confirmed_at',
@@ -233,6 +261,10 @@ class BookingCreateSerializer(serializers.Serializer):
     slug = serializers.SlugField(required=False)
     start_date = serializers.DateField()
     end_date = serializers.DateField()
+    handover_method = serializers.ChoiceField(
+        choices=Booking.HANDOVER_METHOD_CHOICES,
+        default='self_pickup',
+    )
 
     def validate(self, attrs):
         user = self.context['request'].user
@@ -287,8 +319,11 @@ class BookingCreateSerializer(serializers.Serializer):
             start_date=start_date,
             end_date=end_date,
             total_price=item.price_per_day * rental_days,
+            handover_method=validated_data['handover_method'],
         )
 
 
 class BookingStatusUpdateSerializer(serializers.Serializer):
-    status = serializers.ChoiceField(choices=['confirmed', 'rejected', 'completed'])
+    status = serializers.ChoiceField(
+        choices=['confirmed', 'rejected', 'active', 'disputed', 'completed']
+    )

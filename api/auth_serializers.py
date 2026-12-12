@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 from django.contrib.auth import authenticate
 from accounts.models import UserProfile
+from .validators import validate_uploaded_image
 
 User = get_user_model()
 
@@ -82,4 +83,4 @@ class LoginSerializer(serializers.Serializer):
 
 class IdentityVerificationSerializer(serializers.Serializer):
     id_type = serializers.ChoiceField(choices=UserProfile.ID_TYPE_CHOICES)
-    document = serializers.ImageField()
+    document = serializers.ImageField(validators=[validate_uploaded_image])

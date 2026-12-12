@@ -16,6 +16,7 @@ from .serializers import (
     BookingCreateSerializer,
     BookingStatusUpdateSerializer,
     CategorySerializer,
+    RentalItemDetailSerializer,
     RentalItemCreateSerializer,
     RentalItemSerializer,
     RentalItemUpdateSerializer,
@@ -78,7 +79,7 @@ class RentalItemListAPIView(ListAPIView):
 
 class RentalItemDetailAPIView(RetrieveAPIView):
     queryset = RentalItem.objects.select_related('category', 'owner').all()
-    serializer_class = RentalItemSerializer
+    serializer_class = RentalItemDetailSerializer
     permission_classes = [permissions.AllowAny]
     lookup_field = 'id'
     lookup_url_kwarg = 'pk'
@@ -151,10 +152,15 @@ class RentalItemDeleteAPIView(APIView):
                 raise PermissionDenied('Only the item owner can delete this listing.')
             if Booking.objects.filter(
                 item=item,
-                status__in=['active', 'confirmed'],
+                status__in=['active', 'confirmed', 'disputed'],
             ).exists():
                 raise ValidationError(
-                    {'detail': 'Listings with active or confirmed bookings cannot be deleted.'}
+                    {
+                        'detail': (
+                            'Listings with active, confirmed, or disputed bookings '
+                            'cannot be deleted.'
+                        )
+                    }
                 )
             item.delete()
 
@@ -211,20 +217,41 @@ class BookingStatusAPIView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def patch(self, request, pk):
-        booking = get_object_or_404(Booking, pk=pk)
-        if booking.owner_id != request.user.id:
-            raise PermissionDenied('Only the item owner can update this booking.')
-        if booking.status != 'pending':
-            raise ValidationError({'status': 'Only pending bookings can be updated.'})
-
         serializer = BookingStatusUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        booking.status = serializer.validated_data['status']
-        if booking.status == 'confirmed':
-            booking.confirmed_at = timezone.now()
-        elif booking.status == 'completed':
-            booking.completed_at = timezone.now()
-        booking.save(update_fields=['status', 'confirmed_at', 'completed_at', 'updated_at'])
+        next_status = serializer.validated_data['status']
+
+        with transaction.atomic():
+            booking = get_object_or_404(
+                Booking.objects.select_for_update(),
+                pk=pk,
+            )
+            if booking.status == 'pending':
+                if booking.owner_id != request.user.id:
+                    raise PermissionDenied('Only the item owner can approve or reject this request.')
+                allowed_statuses = {'confirmed', 'rejected'}
+            elif booking.status == 'confirmed':
+                if booking.renter_id != request.user.id:
+                    raise PermissionDenied('Only the renter can confirm receipt or report non-delivery.')
+                allowed_statuses = {'active', 'disputed'}
+            elif booking.status == 'active':
+                if booking.owner_id != request.user.id:
+                    raise PermissionDenied('Only the item owner can mark this rental returned.')
+                allowed_statuses = {'completed'}
+            else:
+                raise ValidationError({'status': 'This booking can no longer be updated.'})
+
+            if next_status not in allowed_statuses:
+                raise ValidationError(
+                    {'status': 'That status transition is not allowed for this booking.'}
+                )
+
+            booking.status = next_status
+            if next_status == 'confirmed':
+                booking.confirmed_at = timezone.now()
+            elif next_status == 'completed':
+                booking.completed_at = timezone.now()
+            booking.save(update_fields=['status', 'confirmed_at', 'completed_at', 'updated_at'])
 
         response_serializer = AdminBookingSerializer(
             booking,

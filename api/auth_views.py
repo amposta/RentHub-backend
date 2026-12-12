@@ -13,6 +13,7 @@ from .auth_serializers import (
     LoginSerializer,
     UserDetailSerializer,
 )
+from .throttles import LoginRateThrottle, SignupRateThrottle, VerifyEmailCodeRateThrottle
 from accounts.models import EmailVerificationToken, UserProfile, VerificationRequest
 from accounts.views import send_verification_email
 
@@ -31,6 +32,7 @@ class CsrfTokenAPIView(APIView):
 @method_decorator(csrf_exempt, name='dispatch')
 class SignupAPIView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [SignupRateThrottle]
 
     def post(self, request, *args, **kwargs):
         serializer = SignupSerializer(data=request.data)
@@ -55,6 +57,7 @@ class SignupAPIView(APIView):
 @method_decorator(csrf_protect, name='dispatch')
 class LoginAPIView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [LoginRateThrottle]
 
     def post(self, request, *args, **kwargs):
         serializer = LoginSerializer(data=request.data)
@@ -86,6 +89,7 @@ class LogoutAPIView(APIView):
 @method_decorator(csrf_exempt, name='dispatch')
 class VerifyEmailAPIView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [VerifyEmailCodeRateThrottle]
 
     def post(self, request, *args, **kwargs):
         email = request.data.get('email', '').strip()

@@ -13,9 +13,14 @@ class Booking(models.Model):
         ('pending', 'Pending'),
         ('confirmed', 'Confirmed'),
         ('active', 'Active'),
+        ('disputed', 'Disputed'),
         ('completed', 'Completed'),
         ('cancelled', 'Cancelled'),
         ('rejected', 'Rejected'),
+    ]
+    HANDOVER_METHOD_CHOICES = [
+        ('self_pickup', 'Self-Pickup / Meetup'),
+        ('third_party_courier', 'Third-Party Courier (Lalamove/Grab)'),
     ]
     
     renter = models.ForeignKey(User, on_delete=models.CASCADE, related_name='bookings_as_renter')
@@ -27,6 +32,11 @@ class Booking(models.Model):
     
     total_price = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    handover_method = models.CharField(
+        max_length=30,
+        choices=HANDOVER_METHOD_CHOICES,
+        default='self_pickup',
+    )
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
