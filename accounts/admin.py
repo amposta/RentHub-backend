@@ -1,5 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.urls import reverse
+from django.utils.html import format_html
 from .models import CustomUser, UserProfile, VerificationRequest
 
 
@@ -43,7 +45,23 @@ class UserProfileAdmin(admin.ModelAdmin):
     list_display = ('user', 'city', 'id_verified', 'email_verified', 'phone_verified')
     list_filter = ('id_verified', 'email_verified', 'phone_verified', 'created_at')
     search_fields = ('user__email', 'city')
-    readonly_fields = ('total_earnings', 'total_spent', 'created_at', 'updated_at')
+    exclude = ('id_document',)
+    readonly_fields = (
+        'identity_document_link',
+        'total_earnings',
+        'total_spent',
+        'created_at',
+        'updated_at',
+    )
+
+    @admin.display(description='Identity document')
+    def identity_document_link(self, obj):
+        if not obj or not obj.id_document:
+            return 'No document uploaded'
+        return format_html(
+            '<a href="{}">View securely</a>',
+            reverse('api-profile-identity-document', kwargs={'pk': obj.pk}),
+        )
 
 
 @admin.register(VerificationRequest)
@@ -51,8 +69,18 @@ class VerificationRequestAdmin(admin.ModelAdmin):
     list_display = ('user', 'status', 'submitted_at', 'reviewed_at', 'reviewed_by')
     list_filter = ('status', 'submitted_at')
     search_fields = ('user__email',)
-    readonly_fields = ('submitted_at',)
+    exclude = ('document',)
+    readonly_fields = ('submitted_at', 'document_link')
     actions = ['approve_verification', 'reject_verification']
+
+    @admin.display(description='Identity document')
+    def document_link(self, obj):
+        if not obj or not obj.document:
+            return 'No document uploaded'
+        return format_html(
+            '<a href="{}">View securely</a>',
+            reverse('api-verification-request-document', kwargs={'pk': obj.pk}),
+        )
     
     def approve_verification(self, request, queryset):
         for obj in queryset:

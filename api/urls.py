@@ -1,7 +1,28 @@
 from django.urls import path
-from .views import CategoryListAPIView, RentalItemDetailAPIView, RentalItemListAPIView
-from .auth_views import SignupAPIView, LoginAPIView, LogoutAPIView, CurrentUserAPIView
+from .views import (
+    CategoryListAPIView,
+    BookingCreateAPIView,
+    BookingStatusAPIView,
+    MyListingsAPIView,
+    MyRentalsAPIView,
+    RentalItemCreateAPIView,
+    RentalItemDeleteAPIView,
+    RentalItemDetailAPIView,
+    RentalItemListAPIView,
+    RentalItemUpdateAPIView,
+)
+from .auth_views import (
+    CsrfTokenAPIView,
+    SignupAPIView,
+    LoginAPIView,
+    LogoutAPIView,
+    VerifyEmailAPIView,
+    IdentityVerificationAPIView,
+    ResendVerificationCodeAPIView,
+    CurrentUserAPIView,
+)
 from .admin_views import (
+    IdentityDocumentAPIView,
     AdminUserListAPIView,
     AdminVerificationRequestListAPIView,
     AdminVerificationRequestActionAPIView,
@@ -15,15 +36,38 @@ from .admin_views import (
 
 urlpatterns = [
     # Auth endpoints
+    path('auth/csrf/', CsrfTokenAPIView.as_view(), name='api-csrf-token'),
     path('auth/signup/', SignupAPIView.as_view(), name='api-signup'),
     path('auth/login/', LoginAPIView.as_view(), name='api-login'),
     path('auth/logout/', LogoutAPIView.as_view(), name='api-logout'),
+    path('auth/verify-email/', VerifyEmailAPIView.as_view(), name='api-verify-email'),
+    path('auth/verify-identity/', IdentityVerificationAPIView.as_view(), name='api-verify-identity'),
+    path('auth/resend-verification-code/', ResendVerificationCodeAPIView.as_view(), name='api-resend-verification-code'),
     path('auth/me/', CurrentUserAPIView.as_view(), name='api-current-user'),
     
     # Marketplace endpoints
     path('categories/', CategoryListAPIView.as_view(), name='api-categories'),
     path('items/', RentalItemListAPIView.as_view(), name='api-items'),
+    path('items/my-listings/', MyListingsAPIView.as_view(), name='api-my-listings'),
+    path('items/create/', RentalItemCreateAPIView.as_view(), name='api-item-create'),
+    path('items/<slug:slug>/update/', RentalItemUpdateAPIView.as_view(), name='api-item-update'),
+    path('items/<slug:slug>/delete/', RentalItemDeleteAPIView.as_view(), name='api-item-delete'),
     path('items/<uuid:pk>/', RentalItemDetailAPIView.as_view(), name='api-item-detail'),
+    path('bookings/create/', BookingCreateAPIView.as_view(), name='api-booking-create'),
+    path('bookings/my-rentals/', MyRentalsAPIView.as_view(), name='api-my-rentals'),
+    path('bookings/<int:pk>/status/', BookingStatusAPIView.as_view(), name='api-booking-status'),
+    path(
+        'identity-documents/verification-requests/<int:pk>/',
+        IdentityDocumentAPIView.as_view(),
+        {'document_type': 'verification-request'},
+        name='api-verification-request-document',
+    ),
+    path(
+        'identity-documents/profiles/<int:pk>/',
+        IdentityDocumentAPIView.as_view(),
+        {'document_type': 'profile'},
+        name='api-profile-identity-document',
+    ),
 
     # Admin endpoints
     path('admin/users/', AdminUserListAPIView.as_view(), name='api-admin-users'),

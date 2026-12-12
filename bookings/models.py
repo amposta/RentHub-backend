@@ -15,6 +15,7 @@ class Booking(models.Model):
         ('active', 'Active'),
         ('completed', 'Completed'),
         ('cancelled', 'Cancelled'),
+        ('rejected', 'Rejected'),
     ]
     
     renter = models.ForeignKey(User, on_delete=models.CASCADE, related_name='bookings_as_renter')

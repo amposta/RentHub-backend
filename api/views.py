@@ -1,12 +1,37 @@
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Q
-from rest_framework import permissions
-from rest_framework.generics import ListAPIView, RetrieveAPIView
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import permissions, status
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.generics import CreateAPIView, ListAPIView, RetrieveAPIView
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
+from bookings.models import Booking
 from marketplace.models import Category, RentalItem
-from .serializers import CategorySerializer, RentalItemSerializer
+from .serializers import (
+    AdminBookingSerializer,
+    BookingCreateSerializer,
+    BookingStatusUpdateSerializer,
+    CategorySerializer,
+    RentalItemCreateSerializer,
+    RentalItemSerializer,
+    RentalItemUpdateSerializer,
+)
 
 User = get_user_model()
+ITEM_SORT_OPTIONS = {
+    'created_at',
+    '-created_at',
+    'price_per_day',
+    '-price_per_day',
+    'average_rating',
+    '-average_rating',
+    'title',
+    '-title',
+}
 
 
 class CategoryListAPIView(ListAPIView):
@@ -28,6 +53,8 @@ class RentalItemListAPIView(ListAPIView):
         min_price = self.request.query_params.get('min_price')
         max_price = self.request.query_params.get('max_price')
         sort = self.request.query_params.get('sort', '-created_at')
+        if sort not in ITEM_SORT_OPTIONS:
+            sort = '-created_at'
 
         if category:
             queryset = queryset.filter(category__slug=category)
@@ -54,3 +81,153 @@ class RentalItemDetailAPIView(RetrieveAPIView):
     serializer_class = RentalItemSerializer
     permission_classes = [permissions.AllowAny]
     lookup_field = 'id'
+    lookup_url_kwarg = 'pk'
+
+
+class RentalItemCreateAPIView(CreateAPIView):
+    serializer_class = RentalItemCreateSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def perform_create(self, serializer):
+        if not self.request.user.is_identity_verified:
+            raise PermissionDenied('Complete identity verification before creating a listing.')
+        serializer.save(owner=self.request.user)
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        item = serializer.instance
+        output = RentalItemSerializer(item, context=self.get_serializer_context())
+        headers = self.get_success_headers(output.data)
+        return Response(output.data, status=status.HTTP_201_CREATED, headers=headers)
+
+
+class MyListingsAPIView(ListAPIView):
+    serializer_class = RentalItemSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return (
+            RentalItem.objects.filter(owner=self.request.user)
+            .select_related('category', 'owner')
+            .order_by('-created_at')
+        )
+
+
+class RentalItemUpdateAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, slug):
+        item = get_object_or_404(RentalItem, slug=slug)
+        if item.owner_id != request.user.id:
+            raise PermissionDenied('Only the item owner can update this listing.')
+
+        serializer = RentalItemUpdateSerializer(
+            item,
+            data=request.data,
+            partial=True,
+            context={'request': request},
+        )
+        serializer.is_valid(raise_exception=True)
+        item = serializer.save()
+        response_serializer = RentalItemSerializer(
+            item,
+            context={'request': request},
+        )
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
+
+
+class RentalItemDeleteAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request, slug):
+        with transaction.atomic():
+            item = get_object_or_404(
+                RentalItem.objects.select_for_update(),
+                slug=slug,
+            )
+            if item.owner_id != request.user.id:
+                raise PermissionDenied('Only the item owner can delete this listing.')
+            if Booking.objects.filter(
+                item=item,
+                status__in=['active', 'confirmed'],
+            ).exists():
+                raise ValidationError(
+                    {'detail': 'Listings with active or confirmed bookings cannot be deleted.'}
+                )
+            item.delete()
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class BookingCreateAPIView(CreateAPIView):
+    serializer_class = BookingCreateSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def perform_create(self, serializer):
+        item = serializer.validated_data['item']
+        with transaction.atomic():
+            item = RentalItem.objects.select_for_update().select_related('owner').get(pk=item.pk)
+            has_conflict = Booking.objects.filter(
+                item=item,
+                status__in=['pending', 'confirmed', 'active'],
+                start_date__lte=serializer.validated_data['end_date'],
+                end_date__gte=serializer.validated_data['start_date'],
+            ).exists()
+            if has_conflict:
+                raise ValidationError({'detail': 'The item is already booked for some or all of these dates.'})
+            if item.owner_id == self.request.user.id:
+                raise ValidationError({'item_id': 'You cannot request a rental for your own item.'})
+            if not item.is_available:
+                raise ValidationError({'item_id': 'This item is not currently available.'})
+            serializer.validated_data['item'] = item
+            serializer.save()
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        response_serializer = AdminBookingSerializer(
+            serializer.instance,
+            context=self.get_serializer_context(),
+        )
+        return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+
+
+class MyRentalsAPIView(ListAPIView):
+    serializer_class = AdminBookingSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return (
+            Booking.objects.filter(Q(renter=self.request.user) | Q(owner=self.request.user))
+            .select_related('renter', 'owner', 'item', 'item__category')
+            .order_by('-created_at')
+        )
+
+
+class BookingStatusAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, pk):
+        booking = get_object_or_404(Booking, pk=pk)
+        if booking.owner_id != request.user.id:
+            raise PermissionDenied('Only the item owner can update this booking.')
+        if booking.status != 'pending':
+            raise ValidationError({'status': 'Only pending bookings can be updated.'})
+
+        serializer = BookingStatusUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        booking.status = serializer.validated_data['status']
+        if booking.status == 'confirmed':
+            booking.confirmed_at = timezone.now()
+        elif booking.status == 'completed':
+            booking.completed_at = timezone.now()
+        booking.save(update_fields=['status', 'confirmed_at', 'completed_at', 'updated_at'])
+
+        response_serializer = AdminBookingSerializer(
+            booking,
+            context={'request': request},
+        )
+        return Response(response_serializer.data, status=status.HTTP_200_OK)

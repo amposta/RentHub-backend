@@ -1,11 +1,17 @@
 ﻿# Python/Django
 *.py[cod]
 __pycache__/
-db.sqlite3
+*.sqlite3
+private_media/
+media/
 logs/
 *.log
 .env
 *.env
+node_modules/
+dist/
+venv/
+.venv/
 # Ignore local frontend repo when backend repository is separate
 frontend/
 
@@ -14,7 +20,4 @@ frontend/
 .vscode/
 package-lock.json
 py_errors.txt
-venv/
-
-.venv/
 

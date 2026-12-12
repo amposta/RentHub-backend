@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ page_title|default:'Profile' }}{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-5xl px-4 py-10">
+  <div class="mb-6 flex items-center justify-between">
+    <div>
+      <p class="text-sm font-semibold uppercase tracking-[0.3em] text-orange-600">Account</p>
+      <h1 class="mt-2 text-3xl font-bold text-slate-900">My profile</h1>
+    </div>
+    <a href="{% url 'accounts:profile_edit' %}" class="rounded-2xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700">Edit profile</a>
+  </div>
+
+  {% if messages %}
+    {% for message in messages %}
+      <div class="mb-4 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-sm text-orange-700">{{ message }}</div>
+    {% endfor %}
+  {% endif %}
+
+  <div class="grid gap-6 md:grid-cols-2">
+    <div class="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+      <h2 class="text-xl font-semibold text-slate-900">Profile details</h2>
+      <div class="mt-4 space-y-2 text-sm text-slate-600">
+        <p><strong>Name:</strong> {{ request.user.first_name }} {{ request.user.last_name }}</p>
+        <p><strong>Email:</strong> {{ request.user.email }}</p>
+        <p><strong>Phone:</strong> {{ request.user.phone|default:'Not provided' }}</p>
+        <p><strong>Role:</strong> {{ request.user.role }}</p>
+      </div>
+    </div>
+
+    <div class="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+      <h2 class="text-xl font-semibold text-slate-900">Stats</h2>
+      <div class="mt-4 space-y-2 text-sm text-slate-600">
+        <p><strong>Listings:</strong> {{ user_stats.listings }}</p>
+        <p><strong>Bookings:</strong> {{ user_stats.bookings }}</p>
+        <p><strong>Earnings:</strong> ${{ user_stats.earnings }}</p>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ page_title|default:'Dashboard' }}{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-6xl px-4 py-10">
+  <div class="mb-8">
+    <p class="text-sm font-semibold uppercase tracking-[0.3em] text-orange-600">Account</p>
+    <h1 class="mt-2 text-3xl font-bold text-slate-900">Dashboard</h1>
+  </div>
+
+  {% if messages %}
+    <div class="mb-6 space-y-2">
+      {% for message in messages %}
+        <div class="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-sm text-orange-700">{{ message }}</div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+    <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <p class="text-sm text-slate-500">Total listings</p>
+      <p class="mt-2 text-3xl font-bold text-slate-900">{{ stats.total_listings }}</p>
+    </div>
+    <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <p class="text-sm text-slate-500">Active rentals</p>
+      <p class="mt-2 text-3xl font-bold text-slate-900">{{ stats.active_rentals }}</p>
+    </div>
+    <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <p class="text-sm text-slate-500">Total earnings</p>
+      <p class="mt-2 text-3xl font-bold text-slate-900">${{ stats.total_earnings }}</p>
+    </div>
+    <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <p class="text-sm text-slate-500">Average rating</p>
+      <p class="mt-2 text-3xl font-bold text-slate-900">{{ stats.average_rating }}</p>
+    </div>
+  </div>
+
+  <div class="mt-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+    <h2 class="text-xl font-semibold text-slate-900">Recent bookings</h2>
+    {% if recent_bookings %}
+      <div class="mt-4 space-y-3">
+        {% for booking in recent_bookings %}
+          <div class="flex items-center justify-between rounded-2xl border border-slate-200 p-3">
+            <div>
+              <p class="font-medium text-slate-900">{{ booking.item.title }}</p>
+              <p class="text-sm text-slate-500">{{ booking.status|title }}</p>
+            </div>
+            <span class="text-sm font-medium text-slate-600">{{ booking.start_date }} → {{ booking.end_date }}</span>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="mt-4 text-sm text-slate-500">No recent bookings yet.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

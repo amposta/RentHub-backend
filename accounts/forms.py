@@ -139,3 +139,15 @@ class VerificationUploadForm(forms.Form):
     document = forms.ImageField(
         widget=forms.FileInput(attrs={'class': 'form-control'})
     )
+
+
+class EmailVerificationCodeForm(forms.Form):
+    """Collect an email address and OTP code for account verification."""
+    email = forms.EmailField(
+        widget=forms.EmailInput(attrs={'class': 'form-control', 'placeholder': 'Enter your email'})
+    )
+    otp_code = forms.CharField(
+        max_length=6,
+        min_length=6,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Enter 6-digit code'})
+    )

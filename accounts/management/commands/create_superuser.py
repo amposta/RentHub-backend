@@ -46,10 +46,6 @@ class Command(BaseCommand):
         if not email or '@' not in email:
             raise CommandError('Invalid email address')
         
-        # Check if user already exists
-        if User.objects.filter(email=email).exists():
-            raise CommandError(f'User with email {email} already exists')
-        
         # Prompt for password if not provided
         if not password:
             password = getpass('Password: ')
@@ -62,19 +58,33 @@ class Command(BaseCommand):
         if len(password) < 8:
             raise CommandError('Password must be at least 8 characters long')
         
-        # Create superuser
+        # Create or update superuser
         try:
-            user = User.objects.create_superuser(
-                email=email,
-                username=email.split('@')[0],  # Use email prefix as username
-                password=password,
-                first_name=first_name,
-                last_name=last_name,
-            )
+            existing_user = User.objects.filter(email=email).first()
+            if existing_user:
+                existing_user.username = existing_user.username or email.split('@')[0]
+                existing_user.first_name = first_name or existing_user.first_name
+                existing_user.last_name = last_name or existing_user.last_name
+                existing_user.is_staff = True
+                existing_user.is_superuser = True
+                existing_user.role = 'SYSTEM_ADMIN'
+                existing_user.is_active = True
+                existing_user.set_password(password)
+                existing_user.save()
+                user = existing_user
+            else:
+                user = User.objects.create_superuser(
+                    email=email,
+                    username=email.split('@')[0],  # Use email prefix as username
+                    password=password,
+                    first_name=first_name,
+                    last_name=last_name,
+                    role='SYSTEM_ADMIN',
+                )
             
             self.stdout.write(
                 self.style.SUCCESS(
-                    f'✓ Superuser created successfully!\n'
+                    f'Superuser ready!\n'
                     f'  Email: {user.email}\n'
                     f'  Username: {user.username}'
                 )

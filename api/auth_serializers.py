@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 from django.contrib.auth import authenticate
+from accounts.models import UserProfile
 
 User = get_user_model()
 
@@ -63,6 +64,10 @@ class LoginSerializer(serializers.Serializer):
         if email and password:
             try:
                 user = User.objects.get(email=email)
+                if not user.is_active or not user.is_email_verified:
+                    raise serializers.ValidationError(
+                        {'non_field_errors': ['Account not verified. Please verify your email before signing in.']}
+                    )
                 user_auth = authenticate(username=user.username, password=password)
                 if not user_auth:
                     raise serializers.ValidationError({'non_field_errors': ['Invalid email or password.']})
@@ -73,3 +78,8 @@ class LoginSerializer(serializers.Serializer):
             raise serializers.ValidationError({'non_field_errors': ['Must include "email" and "password".']})
 
         return data
+
+
+class IdentityVerificationSerializer(serializers.Serializer):
+    id_type = serializers.ChoiceField(choices=UserProfile.ID_TYPE_CHOICES)
+    document = serializers.ImageField()

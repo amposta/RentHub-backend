@@ -6,6 +6,10 @@ app_name = 'marketplace'
 urlpatterns = [
     # Public views
     path('', views.homepage, name='home'),
+    path('owner/dashboard/', views.owner_dashboard, name='owner_dashboard'),
+    # Owner-only API endpoints (backend-focused)
+    path('owner/listings/json/', views.owner_listings_json, name='owner_listings_json'),
+    path('owner/bookings/json/', views.owner_bookings_json, name='owner_bookings_json'),
     path('explore/', views.explore, name='explore'),
     path('item/<uuid:item_id>/', views.listing_detail, name='listing_detail'),
     

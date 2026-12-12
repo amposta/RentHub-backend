@@ -6,13 +6,21 @@ from django.contrib.auth.models import AbstractUser
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from .storage import PrivateIdentityDocumentStorage
 
 
 class CustomUser(AbstractUser):
     """Extended user model with rental marketplace features"""
+    ROLE_CHOICES = [
+        ('SYSTEM_ADMIN', 'System Admin'),
+        ('CLIENT_ADMIN', 'Client Admin'),
+        ('CUSTOMER', 'Customer'),
+    ]
+
     email = models.EmailField(unique=True)
     phone = models.CharField(max_length=20, blank=True, null=True)
     avatar = models.ImageField(upload_to='avatars/', blank=True, null=True)
+    role = models.TextField(choices=ROLE_CHOICES, default='CUSTOMER')
     is_verified = models.BooleanField(default=False)
     is_identity_verified = models.BooleanField(default=False)
     is_payout_connected = models.BooleanField(default=False)
@@ -47,6 +55,10 @@ class CustomUser(AbstractUser):
     def is_email_verified(self):
         return self.is_verified or (getattr(self, 'profile', None) and self.profile.email_verified)
 
+    @is_email_verified.setter
+    def is_email_verified(self, value):
+        self.is_verified = bool(value)
+
     @property
     def can_rent(self):
         return self.is_email_verified and self.is_identity_verified
@@ -58,6 +70,12 @@ class CustomUser(AbstractUser):
 
 class UserProfile(models.Model):
     """Detailed user profile information"""
+    ID_TYPE_CHOICES = [
+        ('passport', 'Passport'),
+        ('driver_license', "Driver's License"),
+        ('national_id', 'National ID'),
+    ]
+
     user = models.OneToOneField(CustomUser, on_delete=models.CASCADE, related_name='profile')
     address = models.CharField(max_length=255, blank=True)
     city = models.CharField(max_length=100, blank=True)
@@ -67,16 +85,13 @@ class UserProfile(models.Model):
     
     # ID Verification
     id_verified = models.BooleanField(default=False)
-    id_document = models.ImageField(upload_to='id_documents/', blank=True, null=True)
-    id_type = models.CharField(
-        max_length=20,
-        choices=[
-            ('passport', 'Passport'),
-            ('driver_license', "Driver's License"),
-            ('national_id', 'National ID'),
-        ],
-        blank=True
+    id_document = models.ImageField(
+        upload_to='id_documents/',
+        blank=True,
+        null=True,
+        storage=PrivateIdentityDocumentStorage(),
     )
+    id_type = models.CharField(max_length=20, choices=ID_TYPE_CHOICES, blank=True)
     
     # Trust badges
     email_verified = models.BooleanField(default=False)
@@ -110,7 +125,10 @@ class VerificationRequest(models.Model):
     
     user = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name='verification_requests')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
-    document = models.ImageField(upload_to='verification_documents/')
+    document = models.ImageField(
+        upload_to='verification_documents/',
+        storage=PrivateIdentityDocumentStorage(),
+    )
     
     submitted_at = models.DateTimeField(auto_now_add=True)
     reviewed_at = models.DateTimeField(blank=True, null=True)
@@ -135,6 +153,7 @@ class VerificationRequest(models.Model):
 class EmailVerificationToken(models.Model):
     user = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name='email_verification_tokens')
     token = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+    otp_code = models.CharField(max_length=6, blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     used = models.BooleanField(default=False)

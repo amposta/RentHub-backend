@@ -2,7 +2,7 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.views.generic import ListView, CreateView, UpdateView, DeleteView
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.contrib import messages
-from django.urls import reverse_lazy
+from django.urls import reverse_lazy, reverse
 from django.db.models import Q, Avg
 from django.utils.dateparse import parse_date
 from django.http import JsonResponse
@@ -14,6 +14,13 @@ from bookings.models import Booking
 
 def homepage(request):
     """Homepage with hero, categories, trending, and near you sections"""
+    # Redirect authenticated users to role-specific interfaces
+    if request.user.is_authenticated:
+        user_role = getattr(request.user, 'role', None)
+        if user_role == 'SYSTEM_ADMIN':
+            return redirect(reverse('admin:index'))
+        if user_role == 'CLIENT_ADMIN':
+            return redirect('marketplace:owner_dashboard')
     
     # Get all active categories
     categories = Category.objects.filter(is_active=True).order_by('display_order')
@@ -44,14 +51,45 @@ def homepage(request):
         },
     ]
     
+    # For backend-focused workflow, render a minimal backend landing page
     context = {
-        'categories': categories,
-        'trending_rentals': trending_rentals,
-        'near_you': near_you,
-        'hero_slides': hero_slides,
-        'page_title': 'RentHub - Rent Anything',
+        'page_title': 'RentHub - Backend Landing',
     }
-    return render(request, 'marketplace/homepage.html', context)
+    return render(request, 'marketplace/backend_landing.html', context)
+
+
+def owner_dashboard(request):
+    """Simple owner dashboard placeholder for CLIENT_ADMIN users"""
+    if not request.user.is_authenticated:
+        return redirect('accounts:login')
+
+    # Only allow verified client admins / owners here
+    if getattr(request.user, 'role', None) != 'CLIENT_ADMIN' or not getattr(request.user, 'is_email_verified', False):
+        return redirect('accounts:login')
+
+    # Minimal context for now; expand as needed
+    context = {
+        'page_title': 'Owner Dashboard',
+    }
+    return render(request, 'marketplace/owner_dashboard.html', context)
+
+
+def owner_listings_json(request):
+    """Return JSON list of listings for the logged-in owner (owner-only)."""
+    if not request.user.is_authenticated or getattr(request.user, 'role', None) != 'CLIENT_ADMIN' or not getattr(request.user, 'is_email_verified', False):
+        return JsonResponse({'detail': 'Authentication required or insufficient role.'}, status=403)
+
+    listings = RentalItem.objects.filter(owner=request.user).values('id', 'title', 'price_per_day', 'is_available')
+    return JsonResponse({'listings': list(listings)})
+
+
+def owner_bookings_json(request):
+    """Return JSON list of bookings for the logged-in owner (owner-only)."""
+    if not request.user.is_authenticated or getattr(request.user, 'role', None) != 'CLIENT_ADMIN' or not getattr(request.user, 'is_email_verified', False):
+        return JsonResponse({'detail': 'Authentication required or insufficient role.'}, status=403)
+
+    bookings = Booking.objects.filter(owner=request.user).values('id', 'item_id', 'renter_id', 'start_date', 'end_date', 'status')
+    return JsonResponse({'bookings': list(bookings)})
 
 
 def explore(request):

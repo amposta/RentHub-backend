@@ -1,13 +1,72 @@
 import os
 from pathlib import Path
 from decouple import config, Csv
+from django.core.exceptions import ImproperlyConfigured
+import dj_database_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Environment Variables
-SECRET_KEY = config('SECRET_KEY', default='your-super-secret-key-change-in-production')
-DEBUG = config('DEBUG', default=True, cast=bool)
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=Csv())
+DEBUG = config('DJANGO_DEBUG', default=False, cast=bool)
+SECRET_KEY = config(
+    'SECRET_KEY',
+    default='dev-only-insecure-secret-key' if DEBUG else None,
+)
+ALLOWED_HOSTS = config(
+    'ALLOWED_HOSTS',
+    default='localhost,127.0.0.1,testserver' if DEBUG else '',
+    cast=Csv(),
+)
+DATABASE_URL = config('DATABASE_URL', default='').strip()
+CLOUDINARY_URL = config('CLOUDINARY_URL', default='').strip()
+PRIVATE_MEDIA_ROOT = BASE_DIR / 'private_media'
+
+LOCAL_CORS_ORIGINS = (
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'https://localhost:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+)
+LOCAL_CSRF_TRUSTED_ORIGINS = (
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+)
+CORS_ALLOWED_ORIGINS = config(
+    'CORS_ALLOWED_ORIGINS',
+    default=','.join(LOCAL_CORS_ORIGINS) if DEBUG else '',
+    cast=Csv(),
+)
+CSRF_TRUSTED_ORIGINS = config(
+    'CSRF_TRUSTED_ORIGINS',
+    default=','.join(LOCAL_CSRF_TRUSTED_ORIGINS) if DEBUG else '',
+    cast=Csv(),
+)
+if DEBUG:
+    CORS_ALLOWED_ORIGINS = CORS_ALLOWED_ORIGINS or list(LOCAL_CORS_ORIGINS)
+    CSRF_TRUSTED_ORIGINS = CSRF_TRUSTED_ORIGINS or list(LOCAL_CSRF_TRUSTED_ORIGINS)
+CORS_ALLOW_CREDENTIALS = True
+
+if DEBUG:
+    ALLOWED_HOSTS = list(dict.fromkeys(ALLOWED_HOSTS + ['localhost', '127.0.0.1', 'testserver']))
+else:
+    if not SECRET_KEY or SECRET_KEY == 'your-super-secret-key-change-in-production':
+        raise ImproperlyConfigured('Set a production SECRET_KEY in the environment.')
+    local_hosts = {'localhost', '127.0.0.1', 'testserver', 'renthub.local'}
+    if not ALLOWED_HOSTS or '*' in ALLOWED_HOSTS or not set(ALLOWED_HOSTS) - local_hosts:
+        raise ImproperlyConfigured('Set explicit production ALLOWED_HOSTS in the environment.')
+    if not DATABASE_URL:
+        raise ImproperlyConfigured('Set a PostgreSQL DATABASE_URL in the environment.')
+    if not CORS_ALLOWED_ORIGINS or '*' in CORS_ALLOWED_ORIGINS:
+        raise ImproperlyConfigured('Set production CORS_ALLOWED_ORIGINS in the environment.')
+    if not CSRF_TRUSTED_ORIGINS:
+        raise ImproperlyConfigured('Set production CSRF_TRUSTED_ORIGINS in the environment.')
+    if not all(
+        origin.startswith('https://') for origin in CORS_ALLOWED_ORIGINS + CSRF_TRUSTED_ORIGINS
+    ):
+        raise ImproperlyConfigured('Production CORS and CSRF origins must use HTTPS.')
 
 ROOT_URLCONF = 'renthub.urls'
 WSGI_APPLICATION = 'renthub.wsgi.application'
@@ -39,6 +98,9 @@ INSTALLED_APPS = [
     'dashboard',
 ]
 
+if CLOUDINARY_URL:
+    INSTALLED_APPS += ['cloudinary_storage', 'cloudinary']
+
 INTERNAL_IPS = [
     "127.0.0.1",
 ]
@@ -51,23 +113,33 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'renthub.middleware.RoleAccessMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
 # Database Configuration
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+if DEBUG:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': dj_database_url.config(
+            default=DATABASE_URL,
+            conn_max_age=600,
+            conn_health_checks=True,
+        )
+    }
+    if DATABASES['default']['ENGINE'] != 'django.db.backends.postgresql':
+        raise ImproperlyConfigured('DATABASE_URL must point to a PostgreSQL database.')
 
-# PostgreSQL for production (if DATABASE_URL is set)
-import dj_database_url
-if config('DATABASE_URL', default=None):
+if DEBUG and DATABASE_URL:
     DATABASES['default'] = dj_database_url.config(
-        default=config('DATABASE_URL'),
+        default=DATABASE_URL,
         conn_max_age=600,
         conn_health_checks=True,
     )
@@ -106,7 +178,26 @@ TEMPLATES = [
 # Static & Media Files
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+
+STORAGES = {
+    'default': {
+        'BACKEND': (
+            'cloudinary_storage.storage.MediaCloudinaryStorage'
+            if CLOUDINARY_URL
+            else 'django.core.files.storage.FileSystemStorage'
+        ),
+    },
+    'staticfiles': {
+        'BACKEND': (
+            'django.contrib.staticfiles.storage.StaticFilesStorage'
+            if DEBUG
+            else 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+        ),
+    },
+}
+
+if CLOUDINARY_URL:
+    CLOUDINARY_STORAGE = {'SECURE': True}
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -117,8 +208,12 @@ LOGIN_URL = 'accounts:login'
 LOGIN_REDIRECT_URL = 'marketplace:home'
 
 # Email Configuration
-EMAIL_BACKEND = config('EMAIL_BACKEND', default='django.core.mail.backends.console.EmailBackend')
-EMAIL_HOST = config('EMAIL_HOST', default='smtp.gmail.com')
+EMAIL_HOST = config('EMAIL_HOST', default='').strip()
+EMAIL_BACKEND = (
+    'django.core.mail.backends.smtp.EmailBackend'
+    if EMAIL_HOST
+    else 'django.core.mail.backends.console.EmailBackend'
+)
 EMAIL_PORT = config('EMAIL_PORT', default=587, cast=int)
 EMAIL_USE_TLS = config('EMAIL_USE_TLS', default=True, cast=bool)
 EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
@@ -131,24 +226,16 @@ STRIPE_SECRET_KEY = config('STRIPE_SECRET_KEY', default='')
 
 # Security Settings (Production)
 if not DEBUG:
-    SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=False, cast=bool)
-    SESSION_COOKIE_SECURE = config('SESSION_COOKIE_SECURE', default=False, cast=bool)
-    CSRF_COOKIE_SECURE = config('CSRF_COOKIE_SECURE', default=False, cast=bool)
-    CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='', cast=Csv())
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_SAMESITE = 'None'
+    CSRF_COOKIE_SAMESITE = 'None'
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
 
-# CORS Configuration
-# CORRECT
-CORS_ALLOWED_ORIGINS = [
-    'http://localhost:3000',   # ✅ Full URL with scheme
-    'http://127.0.0.1:3000',  # ✅
-    'https://localhost:3000',  # ✅ If using HTTPS
-    'http://localhost:5173',   # ✅ Vite frontend dev server
-    'http://127.0.0.1:5173',  # ✅ Vite frontend dev server
-]
-CORS_ALLOW_CREDENTIALS = True
 # Crispy Forms
 CRISPY_ALLOWED_TEMPLATE_PACKS = "bootstrap5"
 CRISPY_TEMPLATE_PACK = "bootstrap5"

@@ -353,12 +353,15 @@ python manage.py collectstatic
 ## 🔒 Environment Variables
 
 See `.env.example` for all available options:
-- `DEBUG` - Development mode
-- `SECRET_KEY` - Django secret key
-- `DATABASE_URL` - Database connection
+- `DJANGO_DEBUG` - Defaults to `False`; set `True` only for local development
+- `SECRET_KEY`, `ALLOWED_HOSTS`, `DATABASE_URL` - Required for production; `DATABASE_URL` must be PostgreSQL
+- `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` - Required production frontend origins
 - `EMAIL_*` - Email configuration
 - `STRIPE_*` - Stripe API keys
 - `AWS_*` - S3 storage (optional)
+
+Set `VITE_API_BASE_URL` in the Vercel project environment; see `frontend/.env.example`.
+For Render, use `bash build.sh` as the build command; the root `Procfile` defines the Gunicorn web process.
 
 ---
 
